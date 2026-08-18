@@ -94,18 +94,35 @@ func WaitCommit(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func DumpCampaign(path, body string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil && filepath.Dir(path) != "." {
-		return err
+func DumpCampaign(path, body string) (err error) {
+	if dir := filepath.Dir(path); dir != "." {
+		if err = os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	w := bufio.NewWriter(f)
-	_, err = w.WriteString(body)
-	return err
+	if _, err = w.WriteString(body); err != nil {
+		return err
+	}
+	// Flush the in-memory buffer to the file; without this the body stays in
+	// the bufio buffer and is discarded on close, leaving the file empty.
+	if err = w.Flush(); err != nil {
+		return err
+	}
+	// Durability: the campaign must survive a crash, so fsync the file.
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	return nil
 }
 
 type Image struct {
